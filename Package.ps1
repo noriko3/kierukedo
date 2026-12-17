@@ -3,7 +3,8 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
     $fx = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319"
     if (!(Test-Path "$fx\csc.exe")) { $fx = "$env:SystemRoot\Microsoft.NET\Framework\v4.0.30319" }
-    $stage = Join-Path $env:TEMP ([Guid]::NewGuid().ToString('N'))
+    $tempRoot = (Resolve-Path -LiteralPath $env:TEMP).ProviderPath
+    $stage = Join-Path $tempRoot ([Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
         $exe = Join-Path $stage 'kierukedo.exe'
@@ -14,17 +15,19 @@ try {
 
         $guide = (Get-Content -LiteralPath README.md -Raw -Encoding UTF8).Split([string[]]@('<!-- source-only -->'), [StringSplitOptions]::None)[0]
         $guide = $guide.Replace('**','').Replace('`','').Replace('[MIT License](LICENSE)','MIT License (LICENSE)')
-        Set-Content -LiteralPath (Join-Path $stage 'README.txt') -Value $guide.TrimEnd() -Encoding UTF8
+        $guide = ($guide.TrimEnd() -replace '\r\n?|\n', "`r`n") + "`r`n"
+        [IO.File]::WriteAllText((Join-Path $stage 'README.txt'), $guide, [Text.UTF8Encoding]::new($true))
         Copy-Item -LiteralPath LICENSE -Destination $stage
         New-Item -ItemType Directory -Path bin -Force | Out-Null
         Compress-Archive -LiteralPath $exe,(Join-Path $stage 'README.txt'),(Join-Path $stage 'LICENSE') -DestinationPath bin/kierukedo.zip -Force
         Get-FileHash -LiteralPath bin/kierukedo.zip -Algorithm SHA256
     } finally {
-        foreach ($name in 'kierukedo.exe','README.txt','LICENSE') {
-            $file = Join-Path $stage $name
-            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+        try {
+            # Remove only the unique directory created by this invocation.
+            Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop
+        } catch {
+            Write-Warning "Could not clean up '$stage': $_" -WarningAction Continue
         }
-        [IO.Directory]::Delete($stage)
     }
 } finally {
     Pop-Location
