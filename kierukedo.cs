@@ -65,7 +65,7 @@ sealed class CopyWindow : Form {
         delayMenu.DropDownItems.Add(customItem);
         menu.Items.Add(delayMenu);
         menu.Items.Add(notifyEmpty);
-        menu.Items.Add("Clear temporary copy and exit",null,delegate { quitting=true; Check(); });
+        menu.Items.Add("Clear temporary copy and exit",null,delegate { RequestExit(); });
         timer.Tick+=delegate { Check(); };
         watchdog.Tick+=delegate { CheckDeadline(); };
         UpdateDelayMenu();
@@ -212,15 +212,37 @@ sealed class CopyWindow : Form {
         return true;
     }
     void Check() {
-        if(age.IsRunning) {
-            if(!quitting && age.ElapsedMilliseconds<activeSeconds*1000L) return;
-            string status;
-            bool done=TryClear(out status);
-            icon.Text="kierukedo - "+status;
-            if(!done) return;
-            timer.Stop();
+        if(!age.IsRunning || (!quitting && age.ElapsedMilliseconds<activeSeconds*1000L)) return;
+        string status;
+        bool done=TryClear(out status);
+        icon.Text="kierukedo - "+status;
+        if(done) timer.Stop();
+    }
+    void RequestExit() {
+        if(quitting) return;
+        // A selection started before Exit must not publish after cancellation.
+        pending=null;
+        watchdog.Stop();
+        ClearOnExit();
+        if(!age.IsRunning || ConfirmExit()) {
+            Application.ExitThread();
+            return;
         }
-        if(quitting) Application.ExitThread();
+        // The timer can still clear the copy while the dialog is open.
+        quitting=false;
+        exitRetryBudgetUsed=false;
+        if(age.IsRunning) {
+            icon.Text="kierukedo - clear pending";
+            timer.Start();
+        }
+    }
+    bool ConfirmExit() {
+        // Keep Japanese text independent of the system code page used by csc.
+        const string warning="\u30af\u30ea\u30c3\u30d7\u30dc\u30fc\u30c9\u3092\u6d88\u53bb\u3067\u304d\u307e\u305b\u3093\u3067\u3057\u305f\u3002\n"+
+            "\u30b3\u30d4\u30fc\u3057\u305f\u5185\u5bb9\u304c\u6b8b\u3063\u3066\u3044\u308b\u53ef\u80fd\u6027\u304c\u3042\u308a\u307e\u3059\u3002\n"+
+            "\u3053\u306e\u307e\u307e\u7d42\u4e86\u3057\u307e\u3059\u304b\uff1f";
+        return MessageBox.Show(this,warning,"kierukedo",MessageBoxButtons.YesNo,
+            MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes;
     }
     void ClearOnExit() {
         quitting=true;
