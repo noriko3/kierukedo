@@ -22,6 +22,7 @@ sealed class CopyWindow : Form {
     [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
     [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr h);
 
+    Icon trayIcon;
     readonly NotifyIcon icon = new NotifyIcon();
     readonly Timer timer = new Timer { Interval = 150 };
     readonly Stopwatch age = new Stopwatch();
@@ -363,13 +364,22 @@ sealed class CopyWindow : Form {
             }
         }
     }
+    void SetTrayIcon() {
+        try {
+            trayIcon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        } catch(Exception) {
+            trayIcon=null;
+        }
+        // Only the extracted icon is ours to dispose. The shield is shared.
+        icon.Icon=trayIcon ?? SystemIcons.Shield;
+    }
     void Run() {
         if(!RegisterHotKey(Handle,1,0x4003,0x43)) {
             MessageBox.Show("Ctrl+Alt+C is already in use or unavailable.","kierukedo");
             return;
         }
         try {
-            icon.Icon=SystemIcons.Shield;
+            SetTrayIcon();
             icon.Text="kierukedo - ready";
             icon.ContextMenuStrip=menu;
             icon.Visible=true;
@@ -386,6 +396,7 @@ sealed class CopyWindow : Form {
             watchdog.Dispose();
             timer.Dispose();
             icon.Dispose();
+            if(trayIcon!=null) trayIcon.Dispose();
             menu.Dispose();
         }
         base.Dispose(disposing);
