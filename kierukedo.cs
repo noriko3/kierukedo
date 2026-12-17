@@ -364,14 +364,22 @@ sealed class CopyWindow : Form {
             }
         }
     }
+    void SetTrayIcon() {
+        try {
+            trayIcon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        } catch(Exception) {
+            trayIcon=null;
+        }
+        // Only the extracted icon is ours to dispose. The shield is shared.
+        icon.Icon=trayIcon ?? SystemIcons.Shield;
+    }
     void Run() {
         if(!RegisterHotKey(Handle,1,0x4003,0x43)) {
             MessageBox.Show("Ctrl+Alt+C is already in use or unavailable.","kierukedo");
             return;
         }
         try {
-            trayIcon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-            icon.Icon=trayIcon;
+            SetTrayIcon();
             icon.Text="kierukedo - ready";
             icon.ContextMenuStrip=menu;
             icon.Visible=true;
