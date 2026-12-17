@@ -4,9 +4,19 @@
 
 Windows用の常駐ツールです。通常の Ctrl+C はそのまま使えます。
 
+## ダウンロードと確認
+
+[GitHub Releases](https://github.com/noriko3/kierukedo/releases) の「Assets」から、使いたいバージョンの Windows 用 ZIP をダウンロードします。下記は `kierukedo-v0.0.1-windows.zip` の例です。
+
+実行ファイルは未署名です。展開する前に、ZIP を保存したフォルダーで PowerShell を開き、次のコマンドを実行してください。別バージョンの場合はファイル名を読み替えてください。
+
+`Get-FileHash -Algorithm SHA256 -LiteralPath .\kierukedo-v0.0.1-windows.zip`
+
+表示された Hash が同じリリースに記載された SHA-256 と一致することを確認してください。一致しない場合は実行しないでください。
+
 ## 使い方
 
-1. 配布用の `kierukedo.zip` をフォルダーに展開し、`kierukedo.exe` をダブルクリックします。Windows の通知領域におばけのアイコンが表示されます。
+1. ダウンロードした ZIP をフォルダーに展開し、`kierukedo.exe` をダブルクリックします。Windows の通知領域におばけのアイコンが表示されます。
 2. 画面上のテキストを選択し、**Ctrl+Alt+C** を押します。
 3. 成功音を確認し、設定した秒数以内に **Ctrl+V** で貼り付けます。
 
@@ -47,6 +57,10 @@ Windows用の常駐ツールです。通常の Ctrl+C はそのまま使えま�
 
 ソースから起動する場合は、書き込み可能なフォルダーで `Start.cmd` を実行します。Windows に付属する .NET Framework 4.x の C# コンパイラを使います。
 
-配布用 ZIP を作るには、リポジトリのルートで PowerShell から `.\Package.ps1` を実行します。アプリを起動せずにビルドし、`bin\kierukedo.zip` を作成して SHA-256 を表示します。GitHub Releases に添付するのはこの ZIP だけです。
+配布するコミットに `v0.0.1` のような Git タグを付け、そのコミットをチェックアウトした状態で PowerShell から `.\Package.ps1` を実行します。作業ツリーのファイルを使うので、リリース前に未コミットの変更がないことを確認してください。
+
+現在のコミットに `vX.Y.Z` 形式のタグが1つある場合に、その番号を使います。該当タグがない場合や複数ある場合は停止します。試作時や Git がない環境では `.\Package.ps1 -Version 0.0.1` のように指定できます。`-Version v0.0.1` も使えます。明示した値はタグより優先され、ZIP の名前と同梱の説明書に反映されます。
+
+アプリを起動せずにビルドし、`bin\kierukedo-v0.0.1-windows.zip` を作成します。同じバージョンの ZIP は圧縮成功後に置き換わります。GitHub Releases にこの ZIP を添付し、公開するファイルの SHA-256 をリリース本文に記載してください。再ビルドした場合はハッシュも更新してください。
 
 配布用 ZIP に含まれるのは `kierukedo.exe`、`README.txt`、`LICENSE` の3点です。アイコンは実行ファイルに埋め込まれています。
