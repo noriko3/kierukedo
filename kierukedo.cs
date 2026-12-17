@@ -29,7 +29,7 @@ sealed class CopyWindow : Form {
     readonly Timer watchdog=new Timer { Interval=SelectionTimeout };
     Stopwatch pending;
     int workers;
-    bool quitting;
+    bool quitting, exitCleanupStarted;
     readonly ContextMenuStrip menu=new ContextMenuStrip();
     readonly ToolStripMenuItem customItem=new ToolStripMenuItem("Custom...");
     readonly ToolStripMenuItem notifyEmpty = new ToolStripMenuItem("Notify when nothing is selected") { CheckOnClick=true };
@@ -66,9 +66,7 @@ sealed class CopyWindow : Form {
         menu.Items.Add(notifyEmpty);
         menu.Items.Add("Clear temporary copy and exit",null,delegate { quitting=true; Check(); });
         timer.Tick+=delegate { Check(); };
-        watchdog.Tick+=delegate {
-            if(pending!=null && pending.ElapsedMilliseconds>=SelectionTimeout) FinishRequest(pending);
-        };
+        watchdog.Tick+=delegate { CheckDeadline(); };
         UpdateDelayMenu();
     }
     void UpdateDelayMenu() {
@@ -119,7 +117,15 @@ sealed class CopyWindow : Form {
         age.Restart();
         timer.Start();
     }
-    bool Copy(string text,uint before) {
+    bool OpenForCopy(IntPtr window) {
+        for(int attempt=0;attempt<3;attempt++) {
+            if(attempt>0) System.Threading.Thread.Sleep(10);
+            if(window!=GetForegroundWindow()) return false;
+            if(OpenClipboard(Handle)) return true;
+        }
+        return false;
+    }
+    bool Copy(string text,uint before,IntPtr window) {
         uint[] formats={
             RegisterClipboardFormat("ExcludeClipboardContentFromMonitorProcessing"),
             RegisterClipboardFormat("CanIncludeInClipboardHistory"),
@@ -146,7 +152,7 @@ sealed class CopyWindow : Form {
                 finally { Array.Clear(chars,0,chars.Length); }
             } finally { GlobalUnlock(blocks[unicode]); }
 
-            if(!OpenClipboard(Handle)) return false;
+            if(!OpenForCopy(window)) return false;
             try {
                 if(GetClipboardSequenceNumber()!=before || !EmptyClipboard()) return false;
                 for(int i=0;i<formats.Length;i++) {
@@ -167,28 +173,47 @@ sealed class CopyWindow : Form {
             foreach(IntPtr block in blocks) if(block!=IntPtr.Zero) GlobalFree(block);
         }
     }
+    bool TryClear(out string status) {
+        if(!OpenClipboard(Handle)) {
+            status="clipboard busy, retrying";
+            return false;
+        }
+        try {
+            // Recheck ownership under the lock on every attempt.
+            if(GetClipboardOwner()!=Handle) {
+                status="owner changed, skipped";
+            } else if(!EmptyClipboard()) {
+                status="clear failed, retrying";
+                return false;
+            } else {
+                status="cleared";
+            }
+        } finally { CloseClipboard(); }
+        age.Reset();
+        return true;
+    }
     void Check() {
         if(age.IsRunning) {
             if(!quitting && age.ElapsedMilliseconds<activeSeconds*1000L) return;
-            if(!OpenClipboard(Handle)) {
-                icon.Text="kierukedo - clipboard busy, retrying";
-                return;
-            }
-            try {
-                // Check ownership while holding the clipboard lock.
-                if(GetClipboardOwner()!=Handle) {
-                    icon.Text="kierukedo - owner changed, skipped";
-                } else if(!EmptyClipboard()) {
-                    icon.Text="kierukedo - clear failed, retrying";
-                    return;
-                } else {
-                    icon.Text="kierukedo - cleared";
-                }
-            } finally { CloseClipboard(); }
-            age.Reset();
+            string status;
+            bool done=TryClear(out status);
+            icon.Text="kierukedo - "+status;
+            if(!done) return;
             timer.Stop();
         }
         if(quitting) Application.ExitThread();
+    }
+    void ClearOnExit() {
+        // Session end, message-loop exit and Dispose share one bounded retry budget.
+        quitting=true;
+        if(exitCleanupStarted || !age.IsRunning || !IsHandleCreated) return;
+        exitCleanupStarted=true;
+        Stopwatch elapsed=Stopwatch.StartNew();
+        string ignored;
+        while(!TryClear(out ignored)) {
+            if(elapsed.ElapsedMilliseconds>=950) break;
+            System.Threading.Thread.Sleep(40);
+        }
     }
     static string Selection() {
         AutomationElement el=AutomationElement.FocusedElement;
@@ -199,6 +224,18 @@ sealed class CopyWindow : Form {
         if(ranges.Length!=1) return null;
         string s=ranges[0].GetText(65537);
         return s==null || s.Length>65536 || s.IndexOf('\0')>=0 ? null : s;
+    }
+    void CheckDeadline() {
+        watchdog.Stop();
+        if(pending==null || quitting) return;
+        long remaining=SelectionTimeout-pending.ElapsedMilliseconds;
+        if(remaining<=0) {
+            FinishRequest(pending);
+            return;
+        }
+        // An early tick should only wait out the remainder, not another 3 seconds.
+        watchdog.Interval=(int)remaining;
+        watchdog.Start();
     }
     bool FinishRequest(Stopwatch request) {
         // Only the current request can release the hotkey or publish a result.
@@ -218,8 +255,8 @@ sealed class CopyWindow : Form {
         }
         if(m.Msg==WM_ENDSESSION) {
             if(m.WParam!=IntPtr.Zero) {
-                quitting=true;
-                Check();
+                ClearOnExit();
+                Application.ExitThread();
             }
             m.Result=IntPtr.Zero;
             return;
@@ -234,6 +271,7 @@ sealed class CopyWindow : Form {
             workers++;
             IntPtr window=GetForegroundWindow();
             uint before=GetClipboardSequenceNumber();
+            watchdog.Interval=SelectionTimeout;
             Stopwatch wait=pending=Stopwatch.StartNew();
             watchdog.Start();
             System.Threading.ThreadPool.QueueUserWorkItem(delegate(object state) {
@@ -248,12 +286,12 @@ sealed class CopyWindow : Form {
                                 icon.ShowBalloonTip(2000,"kierukedo","No text selected. Clipboard unchanged.",ToolTipIcon.Info);
                             return;
                         }
-                        if(s!=null && window==GetForegroundWindow() && Copy(s,before)) {
+                        if(s!=null && Copy(s,before,window)) {
                             icon.Text="kierukedo - copied ("+activeSeconds+"s)";
                             System.Media.SystemSounds.Asterisk.Play();
                         } else {
                             System.Media.SystemSounds.Hand.Play();
-                            icon.ShowBalloonTip(2000,"kierukedo","Copy failed. Do not paste. Select visible text and retry.",ToolTipIcon.Warning);
+                            icon.ShowBalloonTip(2000,"kierukedo","Copy failed. Clipboard may be empty or unchanged. Do not paste. Retry.",ToolTipIcon.Warning);
                         }
                     });
                 } catch(InvalidOperationException) {}
@@ -263,6 +301,7 @@ sealed class CopyWindow : Form {
         base.WndProc(ref m);
     }
     [STAThread] static void Main() {
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Application.EnableVisualStyles();
         string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "kierukedo","seconds.txt");
@@ -272,7 +311,13 @@ sealed class CopyWindow : Form {
                 MessageBox.Show("kierukedo is already running.","kierukedo");
                 return;
             }
-            using(CopyWindow w=new CopyWindow(path)) w.Run();
+            try {
+                using(CopyWindow w=new CopyWindow(path)) w.Run();
+            } catch(Exception) {
+                MessageBox.Show("Unexpected error. Check the clipboard before pasting.","kierukedo",
+                    MessageBoxButtons.OK,MessageBoxIcon.Error);
+                Environment.ExitCode=1;
+            }
         }
     }
     void Run() {
@@ -288,12 +333,13 @@ sealed class CopyWindow : Form {
             icon.ShowBalloonTip(2000,"kierukedo","ready - Ctrl+Alt+C",ToolTipIcon.Info);
             Application.Run();
         } finally {
-            UnregisterHotKey(Handle,1);
+            ClearOnExit();
+            if(IsHandleCreated) UnregisterHotKey(Handle,1);
         }
     }
     protected override void Dispose(bool disposing) {
         if(disposing) {
-            quitting=true;
+            ClearOnExit();
             watchdog.Dispose();
             timer.Dispose();
             icon.Dispose();
