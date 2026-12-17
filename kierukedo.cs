@@ -22,6 +22,7 @@ sealed class CopyWindow : Form {
     [DllImport("kernel32.dll")] static extern bool GlobalUnlock(IntPtr h);
     [DllImport("kernel32.dll")] static extern IntPtr GlobalFree(IntPtr h);
 
+    Icon trayIcon;
     readonly NotifyIcon icon = new NotifyIcon();
     readonly Timer timer = new Timer { Interval = 150 };
     readonly Stopwatch age = new Stopwatch();
@@ -369,7 +370,8 @@ sealed class CopyWindow : Form {
             return;
         }
         try {
-            icon.Icon=SystemIcons.Shield;
+            trayIcon=System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            icon.Icon=trayIcon;
             icon.Text="kierukedo - ready";
             icon.ContextMenuStrip=menu;
             icon.Visible=true;
@@ -386,6 +388,7 @@ sealed class CopyWindow : Form {
             watchdog.Dispose();
             timer.Dispose();
             icon.Dispose();
+            if(trayIcon!=null) trayIcon.Dispose();
             menu.Dispose();
         }
         base.Dispose(disposing);
