@@ -28,7 +28,7 @@ sealed class CopyWindow : Form {
     [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
     bool busy, quitting;
     readonly ToolStripMenuItem notifyEmpty = new ToolStripMenuItem("Notify when nothing is selected") { CheckOnClick=true };
-    const int DefaultSeconds=15, MaxSeconds=3600;
+    const int DefaultSeconds=15, MaxSeconds=300;
     readonly string settingsPath;
     readonly ToolStripMenuItem delayMenu=new ToolStripMenuItem();
     int seconds=DefaultSeconds;
