@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Automation;
@@ -27,6 +28,76 @@ sealed class CopyWindow : Form {
     [DllImport("user32.dll")] static extern IntPtr GetClipboardOwner();
     bool busy, quitting;
     readonly ToolStripMenuItem notifyEmpty = new ToolStripMenuItem("Notify when nothing is selected") { CheckOnClick=true };
+    const int DefaultSeconds=15, MaxSeconds=3600;
+    readonly string settingsPath;
+    readonly ToolStripMenuItem delayMenu=new ToolStripMenuItem();
+    int seconds=DefaultSeconds;
+    int activeSeconds;
+
+    internal CopyWindow(string settingsPath) {
+        this.settingsPath=settingsPath;
+        try {
+            int saved;
+            if(Int32.TryParse(File.ReadAllText(settingsPath),out saved) && saved>=1 && saved<=MaxSeconds)
+                seconds=saved;
+        } catch(IOException) {
+            // Missing or unreadable settings use the default.
+        } catch(UnauthorizedAccessException) {}
+
+        foreach(int preset in new int[] {5,10,15,30,60}) {
+            var item=new ToolStripMenuItem(preset+" s") { Tag=preset };
+            item.Click+=delegate { SetSeconds((int)item.Tag); };
+            delayMenu.DropDownItems.Add(item);
+        }
+        delayMenu.DropDownItems.Add("Custom...",null,delegate { ChooseSeconds(); });
+        UpdateDelayMenu();
+    }
+    void UpdateDelayMenu() {
+        delayMenu.Text="Clear after ("+seconds+" s)";
+        bool matched=false;
+        foreach(ToolStripMenuItem item in delayMenu.DropDownItems) {
+            item.Checked=item.Tag==null ? !matched : (int)item.Tag==seconds;
+            matched|=item.Checked;
+        }
+    }
+    void SetSeconds(int value) {
+        seconds=value;
+        UpdateDelayMenu();
+        try {
+            Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
+            File.WriteAllText(settingsPath,seconds.ToString());
+        } catch(IOException) {
+            WarnSaveFailed();
+        } catch(UnauthorizedAccessException) {
+            WarnSaveFailed();
+        }
+    }
+    void WarnSaveFailed() {
+        icon.ShowBalloonTip(3000,"kierukedo","Could not save timer. Change applies only to this session.",ToolTipIcon.Warning);
+    }
+    void ChooseSeconds() {
+        using(var dialog=new Form { Text="kierukedo", FormBorderStyle=FormBorderStyle.FixedDialog,
+            StartPosition=FormStartPosition.CenterScreen, ClientSize=new Size(280,112),
+            MinimizeBox=false, MaximizeBox=false, AutoScaleMode=AutoScaleMode.Font }) {
+            var input=new NumericUpDown { Minimum=1, Maximum=MaxSeconds, Value=seconds, Left=174, Top=16, Width=88 };
+            var ok=new Button { Text="OK", Left=102, Top=68, DialogResult=DialogResult.OK };
+            var cancel=new Button { Text="Cancel", Left=187, Top=68, DialogResult=DialogResult.Cancel };
+            dialog.Controls.Add(input);
+            dialog.Controls.Add(new Label { Text="Seconds (1-"+MaxSeconds+")", Left=16, Top=19, AutoSize=true });
+            dialog.Controls.Add(ok);
+            dialog.Controls.Add(cancel);
+            dialog.AcceptButton=ok;
+            dialog.CancelButton=cancel;
+            input.Select(0,input.Text.Length);
+            if(dialog.ShowDialog()==DialogResult.OK) SetSeconds((int)input.Value);
+        }
+    }
+    void StartCountdown() {
+        // Keep the current copy's lifetime independent of subsequent menu changes.
+        activeSeconds=seconds;
+        age.Restart();
+        timer.Start();
+    }
     static bool Put(uint format, byte[] data) {
         if(format==0) return false;
         IntPtr mem=GlobalAlloc(0x42,(UIntPtr)(uint)data.Length);
@@ -51,14 +122,13 @@ sealed class CopyWindow : Form {
             byte[] data=Encoding.Unicode.GetBytes(text+"\0");
             try { if(!Put(13,data)) return false; }
             finally { Array.Clear(data,0,data.Length); }
-            age.Restart();
-            timer.Start();
+            StartCountdown();
             return true;
         } finally { CloseClipboard(); }
     }
     void Check() {
         if(age.IsRunning) {
-            if(!quitting && age.ElapsedMilliseconds<15000) return;
+            if(!quitting && age.ElapsedMilliseconds<activeSeconds*1000L) return;
             if(!OpenClipboard(Handle)) {
                 icon.Text="kierukedo - clipboard busy, retrying";
                 return;
@@ -109,7 +179,7 @@ sealed class CopyWindow : Form {
                             return;
                         }
                         if(s!=null && wait.ElapsedMilliseconds<3000 && window==GetForegroundWindow() && Copy(s,before)) {
-                            icon.Text="kierukedo - copied (15s)";
+                            icon.Text="kierukedo - copied ("+activeSeconds+"s)";
                             System.Media.SystemSounds.Asterisk.Play();
                         } else {
                             System.Media.SystemSounds.Hand.Play();
@@ -125,7 +195,9 @@ sealed class CopyWindow : Form {
     }
     [STAThread] static void Main() {
         Application.EnableVisualStyles();
-        using(CopyWindow w=new CopyWindow()) w.Run();
+        string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "kierukedo","seconds.txt");
+        using(CopyWindow w=new CopyWindow(path)) w.Run();
     }
     void Run() {
         if(!RegisterHotKey(Handle,1,0x4003,0x43)) {
@@ -136,6 +208,7 @@ sealed class CopyWindow : Form {
             icon.Icon=SystemIcons.Shield;
             icon.Text="kierukedo - ready";
             icon.ContextMenuStrip=new ContextMenuStrip();
+            icon.ContextMenuStrip.Items.Add(delayMenu);
             icon.ContextMenuStrip.Items.Add(notifyEmpty);
             icon.ContextMenuStrip.Items.Add("Clear temporary copy and exit",null,delegate { quitting=true; Check(); });
             timer.Tick+=delegate { Check(); };
