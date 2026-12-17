@@ -6,7 +6,7 @@ Windows用の常駐ツールです。通常の Ctrl+C はそのまま使えま�
 
 ## 使い方
 
-1. Windows の書き込み可能なフォルダーに展開し、`Start.cmd` を実行します。.NET Framework 4.x の C# コンパイラでビルドして起動します。
+1. 配布用の `kierukedo.zip` をフォルダーに展開し、`kierukedo.exe` をダブルクリックします。Windows の通知領域におばけのアイコンが表示されます。
 2. 画面上のテキストを選択し、**Ctrl+Alt+C** を押します。
 3. 成功音を確認し、設定した秒数以内に **Ctrl+V** で貼り付けます。
 
@@ -20,7 +20,7 @@ Windows用の常駐ツールです。通常の Ctrl+C はそのまま使えま�
 
 未選択時は何もせず、前の内容もタイマーもそのままです。通知が欲しい場合はタスクトレイの右クリックメニューで「Notify when nothing is selected」をオンにしてください。再起動するとオフに戻ります。
 
-二重起動はできません。更新後は、起動中の kierukedo を終了してから `Start.cmd` を実行してください。
+二重起動はできません。更新するときは起動中の kierukedo を終了してから、新しい ZIP を展開してください。
 
 終了するときは「Clear temporary copy and exit」を選びます。約1秒間試してもクリップボードを消去できない場合は、終了するかどうかを確認します。
 
@@ -41,3 +41,12 @@ Windows用の常駐ツールです。通常の Ctrl+C はそのまま使えま�
 ## ライセンス
 
 [MIT License](LICENSE)
+
+<!-- source-only -->
+## ソースからの起動と配布
+
+ソースから起動する場合は、書き込み可能なフォルダーで `Start.cmd` を実行します。Windows に付属する .NET Framework 4.x の C# コンパイラを使います。
+
+配布用 ZIP を作るには、リポジトリのルートで PowerShell から `.\Package.ps1` を実行します。アプリを起動せずにビルドし、`bin\kierukedo.zip` を作成して SHA-256 を表示します。GitHub Releases に添付するのはこの ZIP だけです。
+
+配布用 ZIP に含まれるのは `kierukedo.exe`、`README.txt`、`LICENSE` の3点です。アイコンは実行ファイルに埋め込まれています。
