@@ -29,7 +29,7 @@ sealed class CopyWindow : Form {
     readonly Timer watchdog=new Timer { Interval=SelectionTimeout };
     Stopwatch pending;
     int workers;
-    bool quitting, exitCleanupStarted;
+    bool quitting, exitRetryBudgetUsed;
     readonly ContextMenuStrip menu=new ContextMenuStrip();
     readonly ToolStripMenuItem customItem=new ToolStripMenuItem("Custom...");
     readonly ToolStripMenuItem notifyEmpty = new ToolStripMenuItem("Notify when nothing is selected") { CheckOnClick=true };
@@ -53,7 +53,8 @@ sealed class CopyWindow : Form {
             }
         } catch(IOException) {
             // Missing or unreadable settings use the default.
-        } catch(UnauthorizedAccessException) {}
+        } catch(UnauthorizedAccessException) {
+        } catch(System.Security.SecurityException) {}
 
         foreach(int preset in new int[] {5,10,15,30,60}) {
             var item=new ToolStripMenuItem(preset+" s") { Tag=preset };
@@ -83,12 +84,30 @@ sealed class CopyWindow : Form {
         seconds=value;
         UpdateDelayMenu();
         try {
-            Directory.CreateDirectory(Path.GetDirectoryName(settingsPath));
-            File.WriteAllText(settingsPath,seconds.ToString());
-        } catch(IOException) {
+            SaveSeconds();
+        } catch(Exception ex) {
+            if(!(ex is IOException || ex is UnauthorizedAccessException ||
+                 ex is System.Security.SecurityException || ex is NotSupportedException ||
+                 ex is ArgumentException)) throw;
             WarnSaveFailed();
-        } catch(UnauthorizedAccessException) {
-            WarnSaveFailed();
+        }
+    }
+    void SaveSeconds() {
+        string folder=Path.GetDirectoryName(settingsPath);
+        Directory.CreateDirectory(folder);
+        // Publish only a fully written file, on the same volume as the target.
+        string temp=Path.Combine(folder,Path.GetRandomFileName());
+        bool created=false;
+        try {
+            using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)) {
+                created=true;
+                using(var writer=new StreamWriter(stream)) writer.Write(seconds);
+            }
+            if(File.Exists(settingsPath)) File.Replace(temp,settingsPath,null);
+            else File.Move(temp,settingsPath);
+            created=false;
+        } finally {
+            if(created) File.Delete(temp);
         }
     }
     void WarnSaveFailed() {
@@ -204,14 +223,16 @@ sealed class CopyWindow : Form {
         if(quitting) Application.ExitThread();
     }
     void ClearOnExit() {
-        // Session end, message-loop exit and Dispose share one bounded retry budget.
         quitting=true;
-        if(exitCleanupStarted || !age.IsRunning || !IsHandleCreated) return;
-        exitCleanupStarted=true;
+        if(!age.IsRunning || !IsHandleCreated) return;
+        // Only the first exit path waits. Later paths still get one immediate
+        // attempt if the clipboard was busy and the copy is still pending.
+        int budgetMs=exitRetryBudgetUsed ? 0 : 950;
+        exitRetryBudgetUsed=true;
         Stopwatch elapsed=Stopwatch.StartNew();
         string ignored;
         while(!TryClear(out ignored)) {
-            if(elapsed.ElapsedMilliseconds>=950) break;
+            if(elapsed.ElapsedMilliseconds>=budgetMs) break;
             System.Threading.Thread.Sleep(40);
         }
     }
